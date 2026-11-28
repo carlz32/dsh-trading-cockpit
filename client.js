@@ -1184,7 +1184,7 @@ window.__ModuleLoader__.load({
                     onClick: () => fileRef.current?.click(),
                     onDragOver: (event) => event.preventDefault(),
                     onDrop: (event) => { event.preventDefault(); pickFile(event.dataTransfer?.files?.[0]); },
-                  }, uploading ? '截图上传中…' : '点击选图，或在本页 Ctrl/⌘+V 粘贴截图')),
+                  }, uploading ? '截图识别中…' : '点击选图，或在本页 Ctrl/⌘+V 粘贴截图')),
             h('label', { className: 'tc-field tc-field-wide' },
               h('span', { className: 'tc-field-label' }, '备注'),
               h('textarea', { className: 'tc-input', rows: 2, value: form.note, onChange: (event) => setField('note', event.target.value) })),
@@ -1472,6 +1472,30 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function applyRecognition(result) {
+        const trades = Array.isArray(result?.trades) ? result.trades : [];
+        const trade = trades[0];
+        if (!trade) {
+          setToast({ kind: 'error', text: '没有识别到完整交易，请手动填写。' });
+          return;
+        }
+        const nextSymbol = String(trade.symbol ?? '').toUpperCase() || '';
+        setForm((previous) => ({
+          ...previous,
+          ...(nextSymbol ? { symbol: nextSymbol, multiplier: String(multiplierOf(nextSymbol)) } : {}),
+          direction: trade.direction === 'short' ? 'short' : 'long',
+          entryTime: toLocalInput(trade.entryTime) || previous.entryTime,
+          entryPrice: trade.entryPrice ?? '',
+          stopPrice: trade.stopPrice ?? '',
+          targetPrice: trade.targetPrice ?? '',
+          lots: trade.lots ?? previous.lots,
+          exitTime: toLocalInput(trade.exitTime) || '',
+          exitPrice: trade.exitPrice ?? '',
+          note: previous.note || '截图识别',
+        }));
+        setToast({ kind: 'ok', text: `识别到 ${trades.length} 笔，已填入第 1 笔；请核对并补止损。` });
+      }
+
       async function uploadShot(file) {
         if (!file) return;
         setUploading(true);
@@ -1481,7 +1505,13 @@ window.__ModuleLoader__.load({
           if (dataUrl.length > 11 * 1024 * 1024) throw new Error('截图太大，请压缩到 8MB 以内');
           const data = await api('shots', { method: 'POST', body: JSON.stringify({ name: file.name || 'screenshot', dataUrl }) });
           setForm((previous) => ({ ...previous, shot: data.shot.id, shotPreview: dataUrl }));
-          setToast({ kind: 'ok', text: '截图已保存，会随交易归档。' });
+          setToast({ kind: 'ok', text: '截图已保存，正在用 DeepSeek 识别…' });
+          try {
+            const recognized = await api('recognize', { method: 'POST', body: JSON.stringify({ shotId: data.shot.id }) });
+            applyRecognition(recognized);
+          } catch (recognizeError) {
+            setToast({ kind: 'error', text: `截图已保存，但识别失败：${recognizeError.message}` });
+          }
         } catch (uploadError) {
           setToast({ kind: 'error', text: uploadError.message });
         } finally {

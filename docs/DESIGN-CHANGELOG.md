@@ -214,3 +214,34 @@
 - jsdom 下 `data-theme=dark → light`，`.tc-root[data-scheme]` 随之切换。
 - 真实 GUI（临时鉴权 URL）：深色 `backgroundColor: rgb(14, 14, 13)`、面板 `#171717`、强调色 `#7d9bff`；模拟浅色宿主后 `rgb(240, 240, 238)`、面板 `#fafaf8`、强调色 `#002fa7`，与样张一致。
 - 临时鉴权代码与 `/tmp/dsh-trading-cockpit-url.txt` 已删除并 reload。
+
+
+---
+
+## 9. DeepSeek 视觉识别（2026-11-29）
+
+### 目标
+
+面板内粘贴成交截图后自动识别并填表，不再只把截图归档。
+
+### 实现
+
+- Host `POST /trading-cockpit/api/recognize`，body `{ shotId }`；从 `notes/TradeLog/cockpit/shots/` 读图，转 data URL 调用 `https://api.deepseek.com/chat/completions`（`deepseek-flash`，`max_tokens: 2048`，`temperature: 0`）。
+- 模型要求只输出 JSON；买开=long 开、卖平=long 平、卖开=short 开、买平=short 平；已撤/未成交行放 `ignored`；缺止损/目标必须 `null`。
+- Host 侧 `resolveKey()` 通过注入的 `credentials` 服务解析 `DEEPSEEK_API_KEY`，再回退 `process.env.DEEPSEEK_API_KEY`；没有 key 返回 `503 no-deepseek-key`。
+- 客户端 `uploadShot()` 在 `POST /shots` 成功后自动 `POST /recognize`，用 `applyRecognition()` 填第 1 笔；止损/目标留空，备注写「截图识别」；识别失败只提示，截图保留。
+- 新工具 `trading_shot_recognize` 供 agent 识别已上传截图。
+
+### 验证
+
+- `GET https://api.deepseek.com/models` 返回 `deepseek-flash` / `deepseek-v4-pro`；`deepseek-flash` 支持 `image_url`。
+- 真实 API：合成账户截图识别出 PP2601 多 1 手 8500→8540，忽略已撤行；`usage.total_tokens=916`。
+- 真实 GUI：向 `document` 派发粘贴 PNG 后，添加交易弹窗自动填入合约/方向/入场/离场/手数/价格/备注，止损与目标为空，截图缩略图保留。
+- `node --check lib/index.js client.js` 通过；`node --test test/core.test.js` 15/15。
+
+### 已知限制
+
+- 只填第 1 笔；多笔截图需要手工复制或分次粘贴。
+- 截图必须能看清表头/方向/价格；模糊或非标准格式会识别失败。
+- 识别会把截图发给 DeepSeek；费用按 token 计，当前一次约 900 tokens。
+- 止损/目标截图通常没有，必须人工补。
