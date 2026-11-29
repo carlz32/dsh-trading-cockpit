@@ -228,7 +228,7 @@
 
 - Host `POST /trading-cockpit/api/recognize`，body `{ shotId, day }`；从 `notes/TradeLog/cockpit/shots/` 读图，转 data URL 调用 `https://api.deepseek.com/chat/completions`（`deepseek-flash`，`max_tokens: 4096`，`temperature: 0`，`thinking: {type:'disabled'}` / `reasoning_effort:'none'`）。
 - 模型要求只输出 JSON；买开=long 开、卖平=long 平、卖开=short 开、买平=short 平；已撤/未成交行放 `ignored`；缺止损/目标必须 `null`。
-- Host 侧 `resolveKey()` 通过注入的 `credentials` 服务解析 `DEEPSEEK_API_KEY`，再回退 `process.env.DEEPSEEK_API_KEY`；没有 key 返回 `503 no-deepseek-key`。
+- Host 侧对识别结果再做一次同合约同方向的 FIFO 配对（开仓按时间先进先出，平仓按时间顺序回填），避免模型把两笔开仓配错；`resolveKey()` 通过注入的 `credentials` 服务解析 `DEEPSEEK_API_KEY`，再回退 `process.env.DEEPSEEK_API_KEY`；没有 key 返回 `503 no-deepseek-key`。
 - 客户端 `uploadShot()` 在 `POST /shots` 成功后自动 `POST /recognize`，用 `applyRecognition()` 填第 1 笔，其余笔 `POST /drafts` 进截图草稿；止损/目标留空，备注写「截图识别」；识别失败只提示，截图保留。
 - 新工具 `trading_shot_recognize` 供 agent 识别已上传截图。
 
