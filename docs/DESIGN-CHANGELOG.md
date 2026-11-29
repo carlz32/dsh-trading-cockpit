@@ -226,10 +226,10 @@
 
 ### 实现
 
-- Host `POST /trading-cockpit/api/recognize`，body `{ shotId }`；从 `notes/TradeLog/cockpit/shots/` 读图，转 data URL 调用 `https://api.deepseek.com/chat/completions`（`deepseek-flash`，`max_tokens: 2048`，`temperature: 0`）。
+- Host `POST /trading-cockpit/api/recognize`，body `{ shotId, day }`；从 `notes/TradeLog/cockpit/shots/` 读图，转 data URL 调用 `https://api.deepseek.com/chat/completions`（`deepseek-flash`，`max_tokens: 4096`，`temperature: 0`，`thinking: {type:'disabled'}` / `reasoning_effort:'none'`）。
 - 模型要求只输出 JSON；买开=long 开、卖平=long 平、卖开=short 开、买平=short 平；已撤/未成交行放 `ignored`；缺止损/目标必须 `null`。
 - Host 侧 `resolveKey()` 通过注入的 `credentials` 服务解析 `DEEPSEEK_API_KEY`，再回退 `process.env.DEEPSEEK_API_KEY`；没有 key 返回 `503 no-deepseek-key`。
-- 客户端 `uploadShot()` 在 `POST /shots` 成功后自动 `POST /recognize`，用 `applyRecognition()` 填第 1 笔；止损/目标留空，备注写「截图识别」；识别失败只提示，截图保留。
+- 客户端 `uploadShot()` 在 `POST /shots` 成功后自动 `POST /recognize`，用 `applyRecognition()` 填第 1 笔，其余笔 `POST /drafts` 进截图草稿；止损/目标留空，备注写「截图识别」；识别失败只提示，截图保留。
 - 新工具 `trading_shot_recognize` 供 agent 识别已上传截图。
 
 ### 验证
@@ -241,7 +241,11 @@
 
 ### 已知限制
 
-- 只填第 1 笔；多笔截图需要手工复制或分次粘贴。
-- 截图必须能看清表头/方向/价格；模糊或非标准格式会识别失败。
-- 识别会把截图发给 DeepSeek；费用按 token 计，当前一次约 900 tokens。
+- 自动填第 1 笔；同图其余笔进入截图草稿，仍需逐笔补止损后确认入账。
+- 截图必须能看清方向/价格；无表头的账户成交明细也可识别。
+
+- 截图没有日期时只返回 `HH:MM:SS`，Host 按当前交易日补日期：18:00 以后归前一自然日，其余归交易日；避免模型猜成 2024 年。
+- `deepseek-flash` 默认思考会耗尽 `max_tokens` 导致 content 为空（真实 7 行截图曾因此「识别失败」），现已关闭 thinking。
+- 真实 7 行截图识别为 4 笔，`usage.total_tokens=772`；同图多笔只自动填第 1 笔，其余进草稿。
+- 识别会把截图发给 DeepSeek；费用按 token 计，当前一张 7 行截图约 770 tokens。
 - 止损/目标截图通常没有，必须人工补。

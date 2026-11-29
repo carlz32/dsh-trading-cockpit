@@ -1472,7 +1472,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function applyRecognition(result) {
+      async function applyRecognition(result) {
         const trades = Array.isArray(result?.trades) ? result.trades : [];
         const trade = trades[0];
         if (!trade) {
@@ -1493,7 +1493,38 @@ window.__ModuleLoader__.load({
           exitPrice: trade.exitPrice ?? '',
           note: previous.note || '截图识别',
         }));
-        setToast({ kind: 'ok', text: `识别到 ${trades.length} 笔，已填入第 1 笔；请核对并补止损。` });
+        let queued = 0;
+        for (const extra of trades.slice(1)) {
+          try {
+            await api('drafts', {
+              method: 'POST',
+              body: JSON.stringify({
+                trade: {
+                  symbol: String(extra.symbol ?? nextSymbol).toUpperCase(),
+                  direction: extra.direction === 'short' ? 'short' : 'long',
+                  openedAt: extra.entryTime,
+                  entryPrice: extra.entryPrice,
+                  stopPrice: extra.stopPrice,
+                  targetPrice: extra.targetPrice,
+                  lots: extra.lots,
+                  closedAt: extra.exitTime,
+                  exitPrice: extra.exitPrice,
+                  source: 'screenshot',
+                  note: '截图识别',
+                },
+              }),
+            });
+            queued += 1;
+          } catch {
+            /* keep the first fill even when one extra row cannot be drafted */
+          }
+        }
+        if (queued > 0) {
+          await loadAll(day, symbol, false);
+          setToast({ kind: 'ok', text: `识别到 ${trades.length} 笔：已填入第 1 笔，其余 ${queued} 笔放进截图草稿。` });
+        } else {
+          setToast({ kind: 'ok', text: `识别到 ${trades.length} 笔，已填入第 1 笔；请核对并补止损。` });
+        }
       }
 
       async function uploadShot(file) {
@@ -1507,8 +1538,8 @@ window.__ModuleLoader__.load({
           setForm((previous) => ({ ...previous, shot: data.shot.id, shotPreview: dataUrl }));
           setToast({ kind: 'ok', text: '截图已保存，正在用 DeepSeek 识别…' });
           try {
-            const recognized = await api('recognize', { method: 'POST', body: JSON.stringify({ shotId: data.shot.id }) });
-            applyRecognition(recognized);
+            const recognized = await api('recognize', { method: 'POST', body: JSON.stringify({ shotId: data.shot.id, day }) });
+            await applyRecognition(recognized);
           } catch (recognizeError) {
             setToast({ kind: 'error', text: `截图已保存，但识别失败：${recognizeError.message}` });
           }
